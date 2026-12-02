@@ -1,44 +1,65 @@
-const http = require("http");
-const getUsers = require("./modules/users");
+const express = require("express");
+const dotenv = require("dotenv");
+const bodyParser = require("body-parser");
+const cors = require("cors");
+const mongoose = require("mongoose");
+const usersRouter = require("./routes/users");
+const booksRouter = require("./routes/books");
 
-const PORT = 3003;
+dotenv.config();
 
-const server = http.createServer((request, response) => {
-  const url = new URL(request.url, "http://127.0.0.1");
-  const searchParams = url.searchParams;
-  const params = Array.from(searchParams.keys());
+const app = express();
 
-  if (params.length === 1 && searchParams.has("hello")) {
-    const name = searchParams.get("hello");
+const PORT = Number(process.env.PORT) || 3005;
+const DATABASE_URL =
+  process.env.DATABASE_URL ||
+  "mongodb+srv://admin:admin@application.nt8uqst.mongodb.net/";
 
-    if (name && name.trim()) {
-      response.statusCode = 200;
-      response.setHeader("Content-Type", "text/plain");
-      response.end(`Hello, ${name}.`);
-    } else {
-      response.statusCode = 400;
-      response.setHeader("Content-Type", "text/plain");
-      response.end("Enter a name");
-    }
-    return;
-  }
+app.use(cors());
+app.use(bodyParser.json());
+app.use(usersRouter);
+app.use(booksRouter);
 
-  if (params.length === 0 && url.pathname === "/users") {
-    response.statusCode = 200;
-    response.setHeader("Content-Type", "application/json");
-    response.end(getUsers());
-    return;
-  }
-  if (params.length === 0 && url.pathname === "/") {
-    response.statusCode = 200;
-    response.setHeader("Content-Type", "text/plain");
-    response.end("Hello, World!");
-    return;
-  }
-  response.statusCode = 500;
-  response.end();
+app.use((request, response) => {
+  response.status(404).json({ message: "Route not found" });
 });
 
-server.listen(PORT, "127.0.0.1", () => {
-  console.log(`Сервер запущен по адресу http://127.0.0.1:${PORT}`);
+app.use((error, request, response, next) => {
+  if (response.headersSent) {
+    next(error);
+    return;
+  }
+
+  if (error instanceof mongoose.Error.ValidationError) {
+    response.status(400).json({ message: error.message });
+    return;
+  }
+
+  if (error instanceof mongoose.Error.CastError && error.path === "_id") {
+    response.status(404).json({ message: "Entity not found" });
+    return;
+  }
+
+  if (
+    error instanceof mongoose.Error.CastError ||
+    (error.status === 400 && error.type === "entity.parse.failed")
+  ) {
+    response.status(400).json({ message: error.message });
+    return;
+  }
+
+  console.error(error);
+  response.status(500).json({ message: "Internal server error" });
 });
+
+mongoose
+  .connect(DATABASE_URL)
+  .then(() => {
+    app.listen(PORT, "127.0.0.1", () => {
+      console.log(`Сервер запущен по адресу http://127.0.0.1:${PORT}`);
+    });
+  })
+  .catch((error) => {
+    console.error("Не удалось подключиться к MongoDB:", error);
+    process.exitCode = 1;
+  });
